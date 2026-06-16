@@ -46,11 +46,27 @@ def vlm_hidden(model, tok, prompts):
     return h.float(), enc.attention_mask.float()
 
 
+def is_sdxl(pipe):
+    """SDXL-family pipelines carry a second text encoder + a pooled embedding."""
+    return getattr(pipe, "text_encoder_2", None) is not None
+
+
 @torch.no_grad()
 def sd_target(pipe, prompts):
-    """Ground-truth conditioning the UNet expects: [B,77,1024]."""
-    emb, _ = pipe.encode_prompt(
+    """Ground-truth conditioning the UNet expects.
+
+    Returns (seq, pool):
+      - single-encoder (sd-turbo): seq[B,77,1024], pool=None
+      - SDXL:                      seq[B,77,2048], pool[B,1280]
+    """
+    if is_sdxl(pipe):
+        seq, _, pool, _ = pipe.encode_prompt(
+            prompt=list(prompts), prompt_2=None, device=C.DEVICE,
+            num_images_per_prompt=1, do_classifier_free_guidance=False,
+        )
+        return seq.float(), pool.float()
+    seq, _ = pipe.encode_prompt(
         list(prompts), device=C.DEVICE, num_images_per_prompt=1,
         do_classifier_free_guidance=False,
     )
-    return emb.float()
+    return seq.float(), None

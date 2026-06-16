@@ -9,11 +9,11 @@ from . import config as C
 from .connector import Connector
 
 
-def loss_fn(pred, tgt):
+def match_loss(pred, tgt):
     # MSE keeps magnitude right; cosine keeps direction right.
     mse = F.mse_loss(pred, tgt)
     cos = 1 - F.cosine_similarity(pred, tgt, dim=-1).mean()
-    return mse + 0.1 * cos, mse, cos
+    return mse + 0.1 * cos
 
 
 def main():
@@ -22,9 +22,14 @@ def main():
     lr = C.TRAIN["lr"]
 
     d = torch.load(C.FEATURES)
-    ds = TensorDataset(d["hidden"], d["mask"], d["target"])
+    has_pool = d.get("pool") is not None
+    tensors = [d["hidden"], d["mask"], d["target"]]
+    if has_pool:
+        tensors.append(d["pool"])
+    ds = TensorDataset(*tensors)
     dl = DataLoader(ds, batch_size=batch, shuffle=True, drop_last=True)
-    print(f"train on {len(ds)} pairs (layer {d['vlm_layer']}, dims {d['dims']})")
+    print(f"train on {len(ds)} pairs (layer {d['vlm_layer']}, dims {d['dims']}, "
+          f"pooled={'yes' if has_pool else 'no'})")
 
     net = Connector(**d["dims"], **C.CONNECTOR).to(C.DEVICE)
     opt = torch.optim.AdamW(net.parameters(), lr=lr, weight_decay=1e-4)
@@ -33,16 +38,19 @@ def main():
 
     net.train()
     for ep in range(epochs):
-        tot = m = c = 0.0
-        for h, mask, t in dl:
-            h, mask, t = h.float().to(C.DEVICE), mask.float().to(C.DEVICE), t.float().to(C.DEVICE)
-            pred = net(h, mask)
-            l, mse, cos = loss_fn(pred, t)
+        tot = ls = lp = 0.0
+        for row in dl:
+            row = [x.float().to(C.DEVICE) for x in row]
+            h, mask, t = row[0], row[1], row[2]
+            pred_seq, pred_pool = net(h, mask)
+            l_seq = match_loss(pred_seq, t)
+            l_pool = match_loss(pred_pool, row[3]) if has_pool else None
+            l = l_seq + l_pool if has_pool else l_seq
             opt.zero_grad(); l.backward(); opt.step(); sched.step()
-            tot += l.item(); m += mse.item(); c += cos.item()
+            tot += l.item(); ls += l_seq.item(); lp += l_pool.item() if has_pool else 0.0
         if ep % 10 == 0 or ep == epochs - 1:
             n = len(dl)
-            print(f"ep {ep:3d}  loss {tot/n:.4f}  mse {m/n:.4f}  cos_dist {c/n:.4f}")
+            print(f"ep {ep:3d}  loss {tot/n:.4f}  seq {ls/n:.4f}  pool {lp/n:.4f}")
 
     C.OUT.mkdir(exist_ok=True)
     net.save(C.CONNECTOR_CKPT)

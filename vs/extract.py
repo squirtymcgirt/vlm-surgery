@@ -16,24 +16,28 @@ def main():
     vlm, tok = models.load_vlm()
     pipe = models.load_sd()
 
-    H, M, T = [], [], []
+    H, M, T, P = [], [], [], []
     for i in range(0, len(prompts), batch):
         chunk = prompts[i:i + batch]
         h, m = models.vlm_hidden(vlm, tok, chunk)
-        t = models.sd_target(pipe, chunk)
+        t, p = models.sd_target(pipe, chunk)
         H.append(h.half().cpu()); M.append(m.half().cpu()); T.append(t.half().cpu())
+        if p is not None:
+            P.append(p.half().cpu())
         if i % (batch * 10) == 0:
             print(f"  {i+len(chunk)}/{len(prompts)}")
 
     hidden, mask, target = torch.cat(H), torch.cat(M), torch.cat(T)
+    pool = torch.cat(P) if P else None         # SDXL only
     dims = dict(
-        vlm_hidden=hidden.shape[-1],   # detected, e.g. 2048
-        n_queries=target.shape[1],     # detected, e.g. 77
-        sd_hidden=target.shape[-1],    # detected, e.g. 1024
+        vlm_hidden=hidden.shape[-1],            # detected, e.g. 2048
+        n_queries=target.shape[1],              # detected, e.g. 77
+        sd_hidden=target.shape[-1],             # detected: 1024 (SD) / 2048 (SDXL)
+        pooled_dim=(pool.shape[-1] if pool is not None else None),  # 1280 for SDXL
     )
     C.CACHE.mkdir(exist_ok=True)
     torch.save({
-        "hidden": hidden, "mask": mask, "target": target,
+        "hidden": hidden, "mask": mask, "target": target, "pool": pool,
         "prompts": prompts, "vlm_layer": C.VLM_LAYER, "dims": dims,
     }, C.FEATURES)
     print(f"saved -> {C.FEATURES}  dims={dims}")

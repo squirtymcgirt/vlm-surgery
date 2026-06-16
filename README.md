@@ -318,37 +318,44 @@ change the two bounds above.
 Change `vlm.path` or `sd.path`, then **re-run the full pipeline**
 (`extract` → `train` → `generate`) — the new dims are detected automatically.
 
-Caveats:
+Each diffusion model gets its **own** tagged cache + connector
+(`cache/features_<sd>.pt`, `out/connector_<sd>.pt`), so swapping SD targets back
+and forth doesn't clobber a trained connector.
+
+Caveat:
 - **`vlm.layer` must be valid** for the new VLM's depth. A 2B model here has 28
   layers; a different model may have fewer. Out-of-range = error.
-- **Single-encoder diffusion only** right now (SD 1.5 / 2.1 / sd-turbo).
 
-### SDXL: what it will take (next work)
+### Single-encoder (SD 1.5 / 2.1 / sd-turbo) vs SDXL — both supported
 
-SDXL's conditioning is strictly richer than sd-turbo's single `77×1024` tensor,
-so this needs code, not just a config swap:
+The code auto-detects which kind of diffusion model `sd.path` points at (SDXL
+carries a second text encoder) and adapts. No code changes to switch — just the
+path.
 
-- **Two text encoders.** CLIP ViT-L (penultimate hidden, `d=768`) and OpenCLIP
-  ViT-bigG (`d=1280`) are concatenated feature-wise into a sequence
-  `c_seq ∈ ℝ^{77×2048}`.
+**SDXL's conditioning is richer** than sd-turbo's single `77×1024` tensor:
+
+- **Two text encoders.** CLIP ViT-L (`d=768`) and OpenCLIP ViT-bigG (`d=1280`)
+  are concatenated feature-wise into a sequence `c_seq ∈ ℝ^{77×2048}`.
 - **A pooled vector.** bigG also emits a pooled `c_pool ∈ ℝ^{1280}` that is *not*
-  a sequence — it's added (with size/crop micro-conditioning) into the timestep
+  a sequence — it's folded (with size/crop micro-conditioning) into the timestep
   embedding.
 - **Micro-conditioning.** Original size, crop top-left, and target size are
-  Fourier-embedded and concatenated to `c_pool`. These aren't text-derived; we
-  can pass sensible defaults.
+  Fourier-embedded alongside `c_pool`. Not text-derived → we pass diffusers'
+  defaults at generation.
 
-So the connector must grow a **second output head**:
+So the connector grows a **second output head**, gated on `pooled_dim`:
 
 ```
 f_θ(h) → ( ĉ_seq ∈ ℝ^{77×2048},  ĉ_pool ∈ ℝ^{1280} )
 ```
 
-trained against SDXL's `encode_prompt` outputs (`prompt_embeds`,
-`pooled_prompt_embeds`) with a summed loss, and at inference we pass both plus
-default `added_cond_kwargs` sizes. The auto-dim design already handles the
-`77×2048` sequence target; the pooled vector is the genuinely new piece (a
-separate target of different rank → its own head).
+Mechanically, one extra learned **pool query** is appended to the resampler's
+query set; it cross-attends to the VLM states like the others, then projects
+through its own head to `c_pool`. Training regresses both targets against SDXL's
+`encode_prompt` outputs (`prompt_embeds`, `pooled_prompt_embeds`) with a summed
+loss; generation passes both plus default `added_cond_kwargs` sizes. When
+`pooled_dim` is `None` (single-encoder models) the pool query/head simply don't
+exist and the connector behaves exactly as before — fully backward compatible.
 
 ---
 

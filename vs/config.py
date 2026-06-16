@@ -5,6 +5,7 @@ they are properties of whichever models you plug in, so they're auto-detected
 from the extracted features at train time. Swap a model = edit config.json.
 """
 import json
+import re
 from pathlib import Path
 import torch
 
@@ -34,7 +35,10 @@ _dev = RUNTIME.get("device", "auto")
 DEVICE = ("cuda" if torch.cuda.is_available() else "cpu") if _dev == "auto" else _dev
 
 # ---- paths --------------------------------------------------------------
+# Artifacts are tagged by the diffusion model so swapping SD targets keeps each
+# model's cache + trained connector side by side instead of clobbering them.
+SD_TAG = re.sub(r"[^a-z0-9]+", "-", SD_PATH.lower().split("/")[-1]).strip("-")
 CACHE = ROOT / "cache"
 OUT = ROOT / "out"
-FEATURES = CACHE / "features.pt"
-CONNECTOR_CKPT = OUT / "connector.pt"
+FEATURES = CACHE / f"features_{SD_TAG}.pt"
+CONNECTOR_CKPT = OUT / f"connector_{SD_TAG}.pt"

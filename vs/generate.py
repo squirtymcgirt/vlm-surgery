@@ -21,11 +21,12 @@ def main(prompts, steps=None):
     for p in prompts:
         with torch.no_grad():
             h, m = models.vlm_hidden(vlm, tok, [p])
-            emb = net(h.float().to(C.DEVICE), m.float().to(C.DEVICE)).half()
-        img = pipe(
-            prompt_embeds=emb, num_inference_steps=steps, guidance_scale=0.0,
-            generator=gen,
-        ).images[0]
+            seq, pool = net(h.float().to(C.DEVICE), m.float().to(C.DEVICE))
+        kw = dict(prompt_embeds=seq.half(), num_inference_steps=steps,
+                  guidance_scale=0.0, generator=gen)
+        if pool is not None:        # SDXL: also needs the pooled vector
+            kw["pooled_prompt_embeds"] = pool.half()
+        img = pipe(**kw).images[0]
         path = C.OUT / f"{slug(p)}.png"
         img.save(path)
         print(f"  {p!r} -> {path}")

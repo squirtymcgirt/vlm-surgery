@@ -5,7 +5,7 @@
     "max_tokens": 64
   },
   "sd": {
-    "path": "stabilityai/sd-turbo"
+    "path": "stabilityai/sdxl-turbo"
   },
   "connector": {
     "depth": 4,
