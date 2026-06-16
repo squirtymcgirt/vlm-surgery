@@ -63,21 +63,33 @@ The spec suggested a **mid-to-late** layer. Our identity-decodability probe
 - Identity is decodable at **every** layer (verification AUC 0.93–0.97).
 - It **peaks early** (layers 1–8 ≈ 0.97) and decays with depth (layer 28 ≈ 0.93).
 
-These aren't in conflict, and the reconciliation matters:
+**RESOLVED by the ArcFace-cropped re-probe** (`vs/probe_face.py`, 32 identities):
 
-- The early-layer peak is **suspected to be partly the LFW same-session
-  confound** — early layers retain low-level photo statistics (lighting, crop,
-  background) that correlate with same-session images. That's *exactly* the
-  signal we do NOT want (it drives copy-collapse / background leak).
-- Mid-to-late layers are more abstracted: marginally lower raw separability, but
-  plausibly **cleaner, more pose/background-invariant** identity — what
-  generalizes.
+| | AUC | rank-1 |
+|---|---|---|
+| ArcFace oracle | 0.993 | 0.984 |
+| Qwen crop, layer 1 (best) | 0.978 | — |
+| Qwen crop, early(1–8) avg | 0.977 | — |
+| Qwen crop, late(last 8) avg | 0.954 | — |
+| CLIP crop | 0.843 | 0.172 |
 
-**Decision:** treat the tap layer as a swept hyperparameter; **lean mid (≈8–16)**
-as the default. **Settle it empirically** by re-running the probe on
-**ArcFace-cropped faces** (background removed): if the early-layer advantage
-*flattens*, the confound is confirmed and mid-to-late is safe; if it *persists*,
-identity genuinely concentrates early and we tap there.
+The background-confound hypothesis is **refuted**: cropping the face *raises*
+Qwen's identity AUC at every layer (the full-vs-crop gap is negative everywhere),
+so background was *diluting* the signal, not inflating it. The layers that lean
+on background most are the **mid layers** (gap −0.029 @ layer 20), not the early
+ones. The early-layer peak is genuine face identity, and Qwen-on-crop (0.978)
+nearly matches the ArcFace oracle (0.993).
+
+**Decision:**
+- **Tap early (≈ layers 4–8).** Identity content is richest there and survives
+  cropping. (Contradicts the original mid-to-late guess.)
+- **Anti-copy-collapse is the small 4–16 token resampler bottleneck, NOT layer
+  depth.** The spec's reason for mid-to-late (avoid spatial-layout leakage) is a
+  generation concern; handle it with the token bottleneck and λ_id, and keep the
+  identity-rich early tap.
+- **Crop the reference face before feeding Qwen** at train and inference — it
+  measurably sharpens identity (cropper already built in `probe_face.py`).
+- Exact layer remains a sweep knob for S1/S2 (where copy-collapse manifests).
 
 ---
 
@@ -147,6 +159,7 @@ generalization.
 ## Status
 
 - [x] Identity-decodability probe — **green light** (Qwen carries identity ≫ CLIP)
-- [ ] ArcFace-cropped re-probe — settle the tap layer / kill the confound
+- [x] ArcFace-cropped re-probe — confound refuted; **tap early (≈4–8), crop the
+      reference**; Qwen-on-crop 0.978 vs ArcFace 0.993
 - [ ] S0 — projector + decoupled cross-attention wired, ablation gate
 - [ ] S1 / S2 / S3

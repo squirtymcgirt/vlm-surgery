@@ -47,8 +47,12 @@ def pick_images(n_ids=40, per_id=8, min_imgs=6, seed=0):
 
 # ---- embedders ----------------------------------------------------------
 @torch.no_grad()
-def qwen_layer_embeddings(items):
-    """-> array [N, L, d]: per-layer mean-pooled image-token hidden states."""
+def qwen_layer_embeddings(items, images=None):
+    """-> array [N, L, d]: per-layer mean-pooled image-token hidden states.
+
+    If `images` (list of PIL) is given, use those instead of opening paths --
+    lets callers pass face crops to remove the background confound.
+    """
     from transformers import AutoModelForImageTextToText, AutoProcessor
     proc = AutoProcessor.from_pretrained(C.VLM_PATH)
     model = AutoModelForImageTextToText.from_pretrained(
@@ -57,7 +61,7 @@ def qwen_layer_embeddings(items):
 
     vecs = []
     for i, (path, _) in enumerate(items):
-        img = Image.open(path).convert("RGB")
+        img = images[i] if images is not None else Image.open(path).convert("RGB")
         msgs = [{"role": "user", "content": [
             {"type": "image", "image": img},
             {"type": "text", "text": "Describe this person's face."}]}]
@@ -74,18 +78,19 @@ def qwen_layer_embeddings(items):
 
 
 @torch.no_grad()
-def clip_embeddings(items):
+def clip_embeddings(items, images=None):
     """-> array [N, d]: CLIP image features (IP-Adapter's conditioning).
 
     Uses the standard CLIP processor (resize 224 + center-crop + CLIP
     normalization) -- the PIL-fallback processor mangles preprocessing.
+    If `images` (list of PIL) is given, use those instead of opening paths.
     """
     from transformers import CLIPModel, AutoProcessor
     model = CLIPModel.from_pretrained(CLIP_PATH, torch_dtype=C.DTYPE).to(C.DEVICE).eval()
     proc = AutoProcessor.from_pretrained(CLIP_PATH)
     vecs = []
-    for path, _ in items:
-        img = Image.open(path).convert("RGB")
+    for i, (path, _) in enumerate(items):
+        img = images[i] if images is not None else Image.open(path).convert("RGB")
         px = proc(images=img, return_tensors="pt").pixel_values.to(C.DEVICE, C.DTYPE)
         f = model.get_image_features(pixel_values=px)[0].float().cpu()
         vecs.append(f)
