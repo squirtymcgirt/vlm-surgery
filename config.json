@@ -1,0 +1,28 @@
+{
+  "vlm": {
+    "path": "/media/dad/Train/Models/LLM/qwen/Qwen3-VL-2B-Instruct",
+    "layer": 14,
+    "max_tokens": 64
+  },
+  "sd": {
+    "path": "stabilityai/sd-turbo"
+  },
+  "connector": {
+    "depth": 4,
+    "heads": 8
+  },
+  "train": {
+    "n_prompts": 2000,
+    "extract_batch": 32,
+    "epochs": 120,
+    "batch": 64,
+    "lr": 2e-4
+  },
+  "generate": {
+    "steps": 4
+  },
+  "runtime": {
+    "device": "auto",
+    "dtype": "float16"
+  }
+}
