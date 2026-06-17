@@ -36,15 +36,17 @@
       "a candid photo of a person",
       "a studio headshot of a person"
     ],
-    "train_model": "stabilityai/stable-diffusion-xl-base-1.0",
+    "train_model": "stable-diffusion-v1-5/stable-diffusion-v1-5",
     "n_subjects": 12,
     "min_images": 6,
     "per_subject": 8,
     "steps": 3000,
-    "batch": 3,
+    "batch": 4,
     "lr": 1e-4,
     "id_lambda": 0.6,
-    "aux_tmax": 600
+    "aux_tmax": 600,
+    "infer_steps": 30,
+    "infer_guidance": 7.5
   },
   "data": {
     "lfw": "/media/dad/Train/Datasets/Labeled-Faces-in-the-Wild/lfw-deepfunneled/lfw-deepfunneled"

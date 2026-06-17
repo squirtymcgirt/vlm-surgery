@@ -51,13 +51,17 @@ class QwenRef:
 
 
 class Projector(torch.nn.Module):
-    """[n_img, 2048] (+mask) -> [n_tokens, 2048] identity tokens."""
+    """[n_img, 2048] (+mask) -> [n_tokens, ctx_dim] identity tokens.
 
-    def __init__(self, n_tokens=None, depth=2, heads=8):
+    ctx_dim is the diffusion model's cross-attention context dim:
+    768 for SD 1.5, 2048 for SDXL.
+    """
+
+    def __init__(self, n_tokens=None, ctx_dim=2048, depth=2, heads=8):
         super().__init__()
         n_tokens = n_tokens or C.IDENTITY["n_tokens"]
-        # reuse the Perceiver resampler: vlm_hidden 2048 -> 2048, no pooled head
-        self.net = Connector(vlm_hidden=2048, n_queries=n_tokens, sd_hidden=2048,
+        # reuse the Perceiver resampler: vlm_hidden 2048 -> ctx_dim, no pooled head
+        self.net = Connector(vlm_hidden=2048, n_queries=n_tokens, sd_hidden=ctx_dim,
                              depth=depth, heads=heads, pooled_dim=None)
 
     def forward(self, hidden, mask=None):

@@ -174,7 +174,21 @@ generalization.
       emerges at scale 0.3 while identity persists). Limitation: simultaneous
       high-identity-AND-high-edit is weak — fixed training prompt + frontal-only
       LFW. Needs diverse prompts + pose-varied targets (→ S2/S3 data).
-- [ ] S2 — ~50 subjects; gate: gen(A) vs gen(B) discriminable. Add varied prompts.
+- [~] S2 — multi-subject + varied prompts. **Key finding: train on SDXL *base*,
+      not Turbo.** Training the denoising loss against the ADD-distilled Turbo UNet
+      gave ill-conditioned gradients: 50-subject run collapsed (rank-1 0, gap
+      -0.01). Switching to base (infer on Turbo) fixed *generalization* — 12
+      subjects, rank-1 **1.0**, gap **+0.27**: different references → different,
+      correctly-matched identities. BUT absolute identity strength is still weak
+      (cos ~0.3 Turbo / ~0.1 base+CFG vs S1's 0.52) and likeness is modest —
+      diluted by 12 subjects, modest training (3000 steps), and low-res LFW
+      targets (250px→512: Turbo blurs, base renders sharp). Also a train(CFG-free)
+      vs infer(CFG) regime split to reconcile. Mechanism validated; strength needs
+      more scale + higher-res/pose-diverse data (films).
+      Caveat learned: fixed-seed discriminability metrics can pass while likeness
+      is poor — always check absolute cos + visuals.
+- [ ] S2.1 — push identity strength: more subjects × more steps on base; reconcile
+      CFG regime (ip on conditional pass only, verified); higher-res data.
 - [ ] S3 — scale + held-out identities; Pareto curve over the dial.
 
 Implementation: `vs/decoupled.py` (attention), `vs/identity.py` (Qwen ref +

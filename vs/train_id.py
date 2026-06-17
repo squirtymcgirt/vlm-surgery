@@ -40,29 +40,37 @@ def main(steps=None):
     steps = int(steps) if steps is not None else C.IDENTITY["steps"]
     lam, tmax = C.IDENTITY["id_lambda"], C.IDENTITY["aux_tmax"]
     prompts = C.IDENTITY["prompts"]
-    # Train the adapter against BASE SDXL (a proper full-range diffusion model),
-    # not the ADD-distilled Turbo -- then infer on Turbo. Distilled UNets give
-    # ill-conditioned gradients under a standard DDPM training schedule.
-    train_model = C.IDENTITY.get("train_model", "stabilityai/stable-diffusion-xl-base-1.0")
-    print(f"train UNet: {train_model}  (inference stays on sdxl-turbo)")
-
+    # Train against a NON-distilled, full-range diffusion model (SD 1.5 base, or
+    # SDXL base). Distilled UNets (Turbo) give ill-conditioned DDPM gradients.
+    train_model = C.IDENTITY.get("train_model", "stable-diffusion-v1-5/stable-diffusion-v1-5")
     pipe = AutoPipelineForText2Image.from_pretrained(
-        train_model, torch_dtype=C.DTYPE).to(C.DEVICE)
+        train_model, torch_dtype=C.DTYPE, safety_checker=None).to(C.DEVICE)
     pipe.set_progress_bar_config(disable=True)
     unet, vae = pipe.unet, pipe.vae
-    for m in (unet, vae, pipe.text_encoder, pipe.text_encoder_2):
+    is_sdxl = getattr(pipe, "text_encoder_2", None) is not None
+    ctx_dim = unet.config.cross_attention_dim                    # 768 SD1.5 / 2048 SDXL
+    print(f"train UNet: {train_model}  | sdxl={is_sdxl} ctx_dim={ctx_dim} res={size}")
+    for m in (unet, vae, pipe.text_encoder):
         m.requires_grad_(False)
+    if is_sdxl:
+        pipe.text_encoder_2.requires_grad_(False)
 
-    # precompute text embeds for every prompt template
+    # precompute text embeds for every prompt template (model-agnostic)
     PE, POOL = [], []
     for p in prompts:
-        pe, _, pooled, _ = pipe.encode_prompt(
-            prompt=p, prompt_2=None, device=C.DEVICE, num_images_per_prompt=1,
-            do_classifier_free_guidance=False)
-        PE.append(pe[0]); POOL.append(pooled[0])
-    PE = torch.stack(PE); POOL = torch.stack(POOL)               # [P,77,2048],[P,1280]
+        if is_sdxl:
+            pe, _, pooled, _ = pipe.encode_prompt(
+                prompt=p, prompt_2=None, device=C.DEVICE, num_images_per_prompt=1,
+                do_classifier_free_guidance=False)
+            POOL.append(pooled[0])
+        else:
+            out = pipe.encode_prompt(p, C.DEVICE, 1, False)
+            pe = out[0] if isinstance(out, (tuple, list)) else out
+        PE.append(pe[0])
+    PE = torch.stack(PE)
+    POOL = torch.stack(POOL) if is_sdxl else None
     add_time = torch.tensor([[size, size, 0, 0, size, size]],
-                            device=C.DEVICE, dtype=C.DTYPE)
+                            device=C.DEVICE, dtype=C.DTYPE) if is_sdxl else None
 
     # ---- precompute (frozen) over all subjects ----
     subjects = pick_subjects(C.IDENTITY["n_subjects"], C.IDENTITY["min_images"],
@@ -95,9 +103,9 @@ def main(steps=None):
     groups = [g for g in groups if len(g) >= 2]                  # need pairs
 
     # ---- trainable set ----
-    ip_layers = D.install_decoupled(unet, ip_dim=2048, scale=1.0,
+    ip_layers = D.install_decoupled(unet, ip_dim=ctx_dim, scale=1.0,
                                     device=C.DEVICE, dtype=torch.float32)
-    proj = Projector().to(C.DEVICE)
+    proj = Projector(ctx_dim=ctx_dim).to(C.DEVICE)
     unet.enable_gradient_checkpointing(); unet.train()
     sched = DDPMScheduler.from_config(pipe.scheduler.config)
     acp = sched.alphas_cumprod.to(C.DEVICE)
@@ -125,10 +133,11 @@ def main(steps=None):
         t = torch.randint(0, sched.config.num_train_timesteps, (bs,), device=C.DEVICE).long()
         zt = sched.add_noise(z, noise, t)
         D.set_ip_hidden(unet, ip)
+        added = {"text_embeds": POOL[pidx].to(C.DEVICE),
+                 "time_ids": add_time.repeat(bs, 1)} if is_sdxl else None
         with torch.autocast("cuda", dtype=C.DTYPE):
             pred = unet(zt, t, encoder_hidden_states=PE[pidx].to(C.DEVICE),
-                        added_cond_kwargs={"text_embeds": POOL[pidx].to(C.DEVICE),
-                                           "time_ids": add_time.repeat(bs, 1)}).sample
+                        added_cond_kwargs=added).sample
         mse = F.mse_loss(pred.float(), noise.float())
         m = t < tmax
         aux = idaux.loss(x0_from_eps(zt[m], pred[m], t[m], acp), rb[m]) if m.any() \
@@ -143,6 +152,7 @@ def main(steps=None):
     out = C.OUT / "identity_s2.pt"
     torch.save({"proj": proj.state_dict(), "ip": ip_layers.state_dict(),
                 "n_tokens": C.IDENTITY["n_tokens"], "layer": C.IDENTITY["tap_layer"],
+                "ctx_dim": ctx_dim, "is_sdxl": is_sdxl, "train_model": train_model,
                 "subjects": list(subjects.keys())}, out)
     print(f"saved -> {out}  ({len(subjects)} subjects)")
 
