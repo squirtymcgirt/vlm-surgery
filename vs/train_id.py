@@ -79,7 +79,7 @@ def main(steps=None):
     print(f"S2: {len(subjects)} subjects, {n_imgs} images, steps={steps} bs={bs} "
           f"lambda_id={lam}  prompts={len(prompts)}")
     q = QwenRef()
-    idaux = IdentityAux()
+    idaux = IdentityAux(is_sdxl=is_sdxl)
     vae32 = vae.to(torch.float32)
     tf = T.Compose([T.Resize(size), T.CenterCrop(size), T.ToTensor(),
                     T.Normalize([0.5] * 3, [0.5] * 3)])

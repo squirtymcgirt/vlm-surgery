@@ -24,11 +24,13 @@ from . import config as C
 
 
 class IdentityAux(nn.Module):
-    def __init__(self, crop=0.7):
+    def __init__(self, crop=0.7, is_sdxl=False):
         super().__init__()
         self.crop = crop
+        # tiny VAE must match the model's latent space: taesd (SD1.x) vs taesdxl
+        taesd_id = "madebyollin/taesdxl" if is_sdxl else "madebyollin/taesd"
         self.taesd = AutoencoderTiny.from_pretrained(
-            "madebyollin/taesdxl", torch_dtype=C.DTYPE).to(C.DEVICE)
+            taesd_id, torch_dtype=C.DTYPE).to(C.DEVICE)
         self.taesd.requires_grad_(False).eval()
         self.face = InceptionResnetV1(pretrained="vggface2").eval().to(C.DEVICE).float()
         self.face.requires_grad_(False)
