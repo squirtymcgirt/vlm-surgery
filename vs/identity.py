@@ -34,11 +34,12 @@ class QwenRef:
         return c if c is not None else img
 
     @torch.no_grad()
-    def hidden(self, img):
+    def hidden(self, img, do_crop=True):
         """PIL/path -> [n_img_tokens, 2048] image-token hidden states (cropped)."""
         if not isinstance(img, Image.Image):
             img = Image.open(img).convert("RGB")
-        img = self.crop(img)
+        if do_crop:
+            img = self.crop(img)
         msgs = [{"role": "user", "content": [
             {"type": "image", "image": img},
             {"type": "text", "text": "Describe this person's face."}]}]

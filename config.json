@@ -26,9 +26,11 @@
     "n_tokens": 8,
     "image_size": 512,
     "prompt": "a portrait photo of a person",
-    "steps": 600,
-    "batch": 4,
-    "lr": 1e-4
+    "steps": 1200,
+    "batch": 3,
+    "lr": 1e-4,
+    "id_lambda": 0.6,
+    "aux_tmax": 600
   },
   "runtime": {
     "device": "auto",

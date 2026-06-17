@@ -17,8 +17,11 @@ from .probe_face import get_app, detect
 from .train_id import subject_images
 
 
-def load(name):
-    ck = torch.load(C.OUT / f"identity_s0_{name}.pt", map_location=C.DEVICE)
+def load(name, stage="s1"):
+    path = C.OUT / f"identity_{stage}_{name}.pt"
+    if not path.exists():
+        path = C.OUT / f"identity_s0_{name}.pt"
+    ck = torch.load(path, map_location=C.DEVICE)
     pipe = AutoPipelineForText2Image.from_pretrained(
         "stabilityai/sdxl-turbo", torch_dtype=C.DTYPE).to(C.DEVICE)
     pipe.set_progress_bar_config(disable=True)

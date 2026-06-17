@@ -167,10 +167,18 @@ generalization.
       to ~0.6–0.7, collapses ≥0.8. Identity not yet *specific* (ArcFace cos≈0) —
       bare denoising loss yields a generic face, exactly as the spec predicted →
       motivates the identity aux loss.
-- [ ] S1 — **identity aux loss** (ArcFace cos on decoded x0 crop) + reference≠
-      target pose pairs. Gate: identity holds while pose follows the prompt.
-- [ ] S2 / S3
+- [x] S1 — identity aux loss + reference≠target pairs. **Identity transfers:**
+      ArcFace cos(gen,ref) **0.52** (same-person range) vs S0's ~0, on the
+      *independent* oracle (trained facenet, graded ArcFace). Scale dial is
+      monotonic, no collapse, and spans identity↔editability (oil-painting style
+      emerges at scale 0.3 while identity persists). Limitation: simultaneous
+      high-identity-AND-high-edit is weak — fixed training prompt + frontal-only
+      LFW. Needs diverse prompts + pose-varied targets (→ S2/S3 data).
+- [ ] S2 — ~50 subjects; gate: gen(A) vs gen(B) discriminable. Add varied prompts.
+- [ ] S3 — scale + held-out identities; Pareto curve over the dial.
 
 Implementation: `vs/decoupled.py` (attention), `vs/identity.py` (Qwen ref +
-projector), `vs/train_id.py` (S0 trainer), `vs/gen_id.py` (gate). Config under
-the `identity` block in config.json.
+projector), `vs/idloss.py` (TAESD + facenet identity aux), `vs/train_id.py`
+(trainer), `vs/gen_id.py` (gate). Config under the `identity` block in
+config.json. Differentiable identity = facenet (in-graph); ArcFace/insightface =
+independent eval oracle.
