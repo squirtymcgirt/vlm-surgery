@@ -13,6 +13,7 @@
   },
   "train": {
     "n_prompts": 2000,
+    "surreal_frac": 0.5,
     "extract_batch": 32,
     "epochs": 120,
     "batch": 64,
