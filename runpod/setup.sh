@@ -41,13 +41,42 @@ if [ ! -d "$VLMS_LFW" ]; then
     || echo "   (LFW download failed — set VLMS_LFW to your own face data)"
 fi
 
-echo "==> 4/4  sanity check"
-if ! uv run python -c "import torch; print('torch', torch.__version__, '| cuda', torch.cuda.is_available(), '|', torch.cuda.get_device_name(0) if torch.cuda.is_available() else 'no gpu'); assert torch.cuda.is_available()"; then
-  echo "!! torch can't see CUDA. The pinned wheel is cu130 — your pod's driver"
-  echo "!! may be too old. Fallback: pick a CUDA 13 (driver >= 580) base image,"
-  echo "!! or reinstall torch for the pod's CUDA, e.g.:"
-  echo "!!   uv pip install --reinstall torch torchvision --index-url https://download.pytorch.org/whl/cu124"
-  exit 1
+echo "==> 4/4  torch <-> CUDA auto-match"
+torch_cuda_ok() { uv run python -c "import torch,sys; sys.exit(0 if torch.cuda.is_available() else 1)" 2>/dev/null; }
+
+# Pick the best torch CUDA wheel tag for this pod's driver. nvidia-smi's header
+# "CUDA Version: X.Y" is the max CUDA the *driver* supports (forward-compatible:
+# a driver can run any wheel whose CUDA <= that).
+pick_cuda_tag() {
+  local drv num
+  drv=$(nvidia-smi 2>/dev/null | grep -oE 'CUDA Version: [0-9]+\.[0-9]+' | grep -oE '[0-9]+\.[0-9]+' | head -1)
+  [ -z "$drv" ] && return 1
+  num=$(echo "$drv" | awk -F. '{print $1*100+$2}')
+  for cand in cu130:1300 cu128:1208 cu126:1206 cu124:1204 cu121:1201 cu118:1108; do
+    if [ "$num" -ge "${cand##*:}" ]; then echo "${cand%%:*}"; return 0; fi
+  done
+  echo "cu118"
+}
+
+if torch_cuda_ok; then
+  uv run python -c "import torch; print('torch', torch.__version__, '| cuda OK |', torch.cuda.get_device_name(0))"
+else
+  tag=$(pick_cuda_tag || echo "")
+  if [ -z "$tag" ]; then
+    echo "!! no GPU / nvidia-smi not found — is this a GPU pod?"; exit 1
+  fi
+  drv=$(nvidia-smi | grep -oE 'CUDA Version: [0-9.]+' | head -1)
+  echo "   pinned cu130 wheel can't run on this driver ($drv). Reinstalling torch for $tag..."
+  uv pip install --reinstall "torch==2.12.0" "torchvision==0.27.0" \
+      --index-url "https://download.pytorch.org/whl/$tag" \
+    || uv pip install --reinstall torch torchvision \
+      --index-url "https://download.pytorch.org/whl/$tag"
+  if torch_cuda_ok; then
+    uv run python -c "import torch; print('torch', torch.__version__, '| cuda OK |', torch.cuda.get_device_name(0))"
+  else
+    echo "!! still no CUDA after reinstalling for $tag. Check the driver / pod GPU."
+    exit 1
+  fi
 fi
 
 cat <<EOF

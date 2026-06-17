@@ -8,9 +8,8 @@ is the only thing to get right when picking a pod.
 
 - **GPU:** ≥ 24 GB VRAM (training peaks ~18–20 GB). RTX 4090 / A5000 / A6000 /
   A100 all fine. The 3090-class dev box used 24 GB.
-- **Driver / CUDA:** the lockfile pins **torch 2.12 + cu130**, which needs an
-  NVIDIA driver new enough for the CUDA 13 runtime (driver ≥ ~580). Pick a recent
-  PyTorch/CUDA base image. If the pod is older, see *CUDA fallback* below.
+- **Driver / CUDA:** any recent base image works — `setup.sh` auto-matches torch
+  to the pod's driver (see §4). The default `cuda12.4.1-devel` image is fine.
 - **Volume:** mount a persistent volume at `/workspace` so multi-GB model
   downloads survive restarts.
 
@@ -45,17 +44,20 @@ uv run python -m vs.probe 8 4                      # identity-decodability probe
 
 Everything else stays in `config.json`.
 
-## 4. CUDA fallback (if `torch.cuda.is_available()` is False)
+## 4. CUDA / torch — auto-matched
 
-The pinned wheel is cu130. On an older pod, reinstall torch for its CUDA:
+`setup.sh` step 4 handles this automatically: it tries the pinned cu130 wheel,
+and if the pod's driver is older it reads the driver's max CUDA from `nvidia-smi`
+and reinstalls torch for the matching wheel (cu124 / cu126 / cu128 / cu130). So
+**any base image works** — pick whatever's convenient (the default
+`runpod/pytorch:*-cuda12.4.1-devel-*` is fine; the bundled torch is ignored,
+since we run in a `uv` venv).
 
+Manual override if ever needed:
 ```bash
 uv pip install --reinstall torch torchvision \
-  --index-url https://download.pytorch.org/whl/cu124   # or cu126/cu128
+  --index-url https://download.pytorch.org/whl/cu124   # match `nvidia-smi` CUDA
 ```
-
-(Match the pod's CUDA. This is the single thing that varies by base image; the
-code is otherwise machine-independent.)
 
 ## 5. What runs where
 
