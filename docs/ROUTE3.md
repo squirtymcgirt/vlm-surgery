@@ -37,7 +37,8 @@ is more identity *diversity*, not more steps.
   reference.
 - **Decoupled cross-attention** in the UNet — parallel K/V projections for the
   identity tokens, summed with the existing text cross-attn output, gated by a
-  scale. ~22M params, IP-Adapter-style.
+  scale. IP-Adapter-style. (~22M on SD1.5; **~341M on SDXL** — its 2048-dim
+  context makes the per-layer K/V much larger.)
 
 **Frozen:** Qwen (all of it), base UNet, VAE, and the existing dog/cat text-path
 translator. Text flows through the text path; identity flows through the new
@@ -161,5 +162,15 @@ generalization.
 - [x] Identity-decodability probe — **green light** (Qwen carries identity ≫ CLIP)
 - [x] ArcFace-cropped re-probe — confound refuted; **tap early (≈4–8), crop the
       reference**; Qwen-on-crop 0.978 vs ArcFace 0.993
-- [ ] S0 — projector + decoupled cross-attention wired, ablation gate
-- [ ] S1 / S2 / S3
+- [x] S0 — projector + decoupled cross-attention built & wired. Ablation gate
+      **passes** (pixel |on-off| 45; coherent conditioned faces). Scale dial works
+      to ~0.6–0.7, collapses ≥0.8. Identity not yet *specific* (ArcFace cos≈0) —
+      bare denoising loss yields a generic face, exactly as the spec predicted →
+      motivates the identity aux loss.
+- [ ] S1 — **identity aux loss** (ArcFace cos on decoded x0 crop) + reference≠
+      target pose pairs. Gate: identity holds while pose follows the prompt.
+- [ ] S2 / S3
+
+Implementation: `vs/decoupled.py` (attention), `vs/identity.py` (Qwen ref +
+projector), `vs/train_id.py` (S0 trainer), `vs/gen_id.py` (gate). Config under
+the `identity` block in config.json.

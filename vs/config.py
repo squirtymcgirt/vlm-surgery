@@ -21,6 +21,7 @@ SD = cfg["sd"]
 CONNECTOR = cfg["connector"]
 TRAIN = cfg["train"]
 GENERATE = cfg["generate"]
+IDENTITY = cfg.get("identity", {})
 RUNTIME = cfg.get("runtime", {})
 
 # ---- convenience handles ------------------------------------------------
