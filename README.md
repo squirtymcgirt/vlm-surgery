@@ -39,6 +39,11 @@ and the connector checkpoint automatically.
 | `generate.steps` | diffusion steps at inference |
 | `runtime.device` / `runtime.dtype` | `auto`/`cuda`/`cpu`, `float16`/… |
 
+**Portability:** paths (VLM, diffusion model, LFW) default from `config.json` but
+are overridable by env vars (`VLMS_VLM_PATH`, `VLMS_SD_PATH`, `VLMS_LFW`,
+`VLMS_CONFIG`) so the repo runs unmodified off-box. For a cloud GPU, see
+`runpod/README.md` + `runpod/setup.sh` (~1-hour cold start).
+
 ---
 
 # Theory

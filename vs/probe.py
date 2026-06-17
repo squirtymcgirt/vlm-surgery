@@ -23,8 +23,7 @@ import numpy as np
 from PIL import Image
 from . import config as C
 
-LFW = Path("/media/dad/Train/Datasets/Labeled-Faces-in-the-Wild/"
-           "lfw-deepfunneled/lfw-deepfunneled")
+LFW = C.LFW_DIR
 CLIP_PATH = "openai/clip-vit-large-patch14"
 
 

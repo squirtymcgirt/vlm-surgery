@@ -1,14 +1,15 @@
-"""S1 — make identity actually transfer: reference != target pose pairs + an
-identity auxiliary loss on the decoded x0 preview.
+"""S2 — generalize across ~50 subjects with varied prompts.
 
-Per step: a reference image gives Qwen identity tokens; a *different* image of the
-same subject is the denoising target. The bare denoising loss is combined with a
-facenet identity cosine on the decoded x0 (see vs/idloss.py), which supplies the
-gradient pressure S0 lacked. Reference != target is itself the anti-copy signal
-(the pixels aren't transferable, only identity is).
+Two changes from S1:
+  - Many subjects (not one). The bridge must learn the *operation* "carry this
+    reference's identity," not memorize one face. Pairs are sampled within a
+    subject (ref != target, same person).
+  - Varied text prompts per step. Identity must bind through the reference path
+    while the text path varies -- this is what lets identity and editability
+    coexist instead of trading off.
 
 Frozen: Qwen, SDXL-Turbo UNet/VAE/text, TAESD, facenet. Trainable: projector +
-decoupled to_k_ip/to_v_ip.
+decoupled to_k_ip/to_v_ip. Gate (eval_s2.py): gen(A) vs gen(B) discriminable.
 """
 import sys
 from pathlib import Path
@@ -21,56 +22,77 @@ from . import config as C, decoupled as D
 from .identity import QwenRef, Projector, pad_batch
 from .idloss import IdentityAux, x0_from_eps
 
-LFW = Path("/media/dad/Train/Datasets/Labeled-Faces-in-the-Wild/"
-           "lfw-deepfunneled/lfw-deepfunneled")
+LFW = C.LFW_DIR
 
 
-def subject_images(name, k=40):
-    return sorted((LFW / name).glob("*.jpg"))[:k]
+def pick_subjects(n_subjects, min_images, per_subject):
+    """Even spread of subjects (by name) that have >= min_images images."""
+    usable = [d for d in sorted(LFW.iterdir())
+              if d.is_dir() and sum(1 for _ in d.glob("*.jpg")) >= min_images]
+    idx = torch.linspace(0, len(usable) - 1, n_subjects).round().long().tolist()
+    chosen = [usable[i] for i in dict.fromkeys(idx)]
+    return {d.name: sorted(d.glob("*.jpg"))[:per_subject] for d in chosen}
 
 
-def main(name="Colin_Powell", steps=None):
+def main(steps=None):
     size = C.IDENTITY["image_size"]
     bs = C.IDENTITY["batch"]
     steps = int(steps) if steps is not None else C.IDENTITY["steps"]
-    lam = C.IDENTITY["id_lambda"]
-    tmax = C.IDENTITY["aux_tmax"]
-    print(f"S1 subject={name} steps={steps} bs={bs} lambda_id={lam} aux_tmax={tmax}")
+    lam, tmax = C.IDENTITY["id_lambda"], C.IDENTITY["aux_tmax"]
+    prompts = C.IDENTITY["prompts"]
+    # Train the adapter against BASE SDXL (a proper full-range diffusion model),
+    # not the ADD-distilled Turbo -- then infer on Turbo. Distilled UNets give
+    # ill-conditioned gradients under a standard DDPM training schedule.
+    train_model = C.IDENTITY.get("train_model", "stabilityai/stable-diffusion-xl-base-1.0")
+    print(f"train UNet: {train_model}  (inference stays on sdxl-turbo)")
 
     pipe = AutoPipelineForText2Image.from_pretrained(
-        "stabilityai/sdxl-turbo", torch_dtype=C.DTYPE).to(C.DEVICE)
+        train_model, torch_dtype=C.DTYPE).to(C.DEVICE)
     pipe.set_progress_bar_config(disable=True)
     unet, vae = pipe.unet, pipe.vae
     for m in (unet, vae, pipe.text_encoder, pipe.text_encoder_2):
         m.requires_grad_(False)
 
-    pe, _, pooled, _ = pipe.encode_prompt(
-        prompt=C.IDENTITY["prompt"], prompt_2=None, device=C.DEVICE,
-        num_images_per_prompt=1, do_classifier_free_guidance=False)
+    # precompute text embeds for every prompt template
+    PE, POOL = [], []
+    for p in prompts:
+        pe, _, pooled, _ = pipe.encode_prompt(
+            prompt=p, prompt_2=None, device=C.DEVICE, num_images_per_prompt=1,
+            do_classifier_free_guidance=False)
+        PE.append(pe[0]); POOL.append(pooled[0])
+    PE = torch.stack(PE); POOL = torch.stack(POOL)               # [P,77,2048],[P,1280]
     add_time = torch.tensor([[size, size, 0, 0, size, size]],
                             device=C.DEVICE, dtype=C.DTYPE)
 
-    # ---- precompute (frozen): qwen tokens, target latents, facenet ref embeds ----
-    imgs = subject_images(name)
-    print(f"{len(imgs)} images; precomputing qwen + latents + facenet ref embeds...")
+    # ---- precompute (frozen) over all subjects ----
+    subjects = pick_subjects(C.IDENTITY["n_subjects"], C.IDENTITY["min_images"],
+                             C.IDENTITY["per_subject"])
+    n_imgs = sum(len(v) for v in subjects.values())
+    print(f"S2: {len(subjects)} subjects, {n_imgs} images, steps={steps} bs={bs} "
+          f"lambda_id={lam}  prompts={len(prompts)}")
     q = QwenRef()
     idaux = IdentityAux()
-    vae32 = vae.to(torch.float32)                              # fp16 SDXL VAE encode NaNs
+    vae32 = vae.to(torch.float32)
     tf = T.Compose([T.Resize(size), T.CenterCrop(size), T.ToTensor(),
-                    T.Normalize([0.5] * 3, [0.5] * 3)])         # -> [-1,1]
-    hid, lat, remb = [], [], []
-    for p in imgs:
-        pil = Image.open(p).convert("RGB")
-        hid.append(q.hidden(pil).cpu())                        # tight face crop inside
-        x = tf(pil).unsqueeze(0).to(C.DEVICE)
-        z = vae32.encode(x.float()).latent_dist.sample() * vae.config.scaling_factor
-        lat.append(z.float().squeeze(0).cpu())
-        remb.append(idaux.ref_embed(x.float()).squeeze(0).cpu())  # facenet, portrait framing
+                    T.Normalize([0.5] * 3, [0.5] * 3)])
+    hid, lat, remb, subj = [], [], [], []
+    for si, (name, paths) in enumerate(subjects.items()):
+        for p in paths:
+            pil = Image.open(p).convert("RGB")
+            hid.append(q.hidden(pil).cpu())
+            x = tf(pil).unsqueeze(0).to(C.DEVICE)
+            z = vae32.encode(x.float()).latent_dist.sample() * vae.config.scaling_factor
+            lat.append(z.float().squeeze(0).cpu())
+            remb.append(idaux.ref_embed(x.float()).squeeze(0).cpu())
+            subj.append(si)
+        if si % 10 == 0:
+            print(f"  precompute subject {si+1}/{len(subjects)}")
     del q
     torch.cuda.empty_cache()
-    lat = torch.stack(lat)
-    remb = torch.stack(remb)
-    vae.to(C.DTYPE)
+    lat = torch.stack(lat); remb = torch.stack(remb)
+    subj = torch.tensor(subj)
+    groups = [torch.where(subj == s)[0] for s in range(len(subjects))]
+    groups = [g for g in groups if len(g) >= 2]                  # need pairs
 
     # ---- trainable set ----
     ip_layers = D.install_decoupled(unet, ip_dim=2048, scale=1.0,
@@ -81,13 +103,20 @@ def main(name="Colin_Powell", steps=None):
     acp = sched.alphas_cumprod.to(C.DEVICE)
     opt = torch.optim.AdamW(list(proj.parameters()) + list(ip_layers.parameters()),
                             lr=C.IDENTITY["lr"])
-
-    N = len(imgs)
     g = torch.Generator().manual_seed(0)
+
+    def sample_pair():
+        gi = torch.randint(0, len(groups), (1,), generator=g).item()
+        idxs = groups[gi][torch.randperm(len(groups[gi]), generator=g)[:2]]
+        return idxs[0].item(), idxs[1].item()
+
     for step in range(steps):
-        ref = torch.randint(0, N, (bs,), generator=g)
-        tgt = torch.randint(0, N, (bs,), generator=g)
-        tgt = torch.where(tgt == ref, (tgt + 1) % N, tgt)      # ref != tgt
+        ref, tgt, pidx = [], [], []
+        for _ in range(bs):
+            r, t = sample_pair(); ref.append(r); tgt.append(t)
+            pidx.append(torch.randint(0, len(prompts), (1,), generator=g).item())
+        ref, tgt = torch.tensor(ref), torch.tensor(tgt)
+        pidx = torch.tensor(pidx)
         hb, mb = pad_batch([hid[i] for i in ref])
         ip = proj(hb.to(C.DEVICE), mb.to(C.DEVICE))
         z = lat[tgt].to(C.DEVICE, C.DTYPE)
@@ -97,29 +126,25 @@ def main(name="Colin_Powell", steps=None):
         zt = sched.add_noise(z, noise, t)
         D.set_ip_hidden(unet, ip)
         with torch.autocast("cuda", dtype=C.DTYPE):
-            pred = unet(zt, t, encoder_hidden_states=pe.repeat(bs, 1, 1),
-                        added_cond_kwargs={"text_embeds": pooled.repeat(bs, 1),
+            pred = unet(zt, t, encoder_hidden_states=PE[pidx].to(C.DEVICE),
+                        added_cond_kwargs={"text_embeds": POOL[pidx].to(C.DEVICE),
                                            "time_ids": add_time.repeat(bs, 1)}).sample
         mse = F.mse_loss(pred.float(), noise.float())
-        # identity aux on decoded x0 preview, only where x0 is meaningful (low t)
         m = t < tmax
-        if m.any():
-            x0 = x0_from_eps(zt[m], pred[m], t[m], acp)
-            aux = idaux.loss(x0, rb[m])
-        else:
-            aux = torch.zeros((), device=C.DEVICE)
+        aux = idaux.loss(x0_from_eps(zt[m], pred[m], t[m], acp), rb[m]) if m.any() \
+            else torch.zeros((), device=C.DEVICE)
         loss = mse + lam * aux
         opt.zero_grad(); loss.backward(); opt.step()
-        if step % 50 == 0 or step == steps - 1:
+        if step % 100 == 0 or step == steps - 1:
             print(f"step {step:4d}  loss {loss.item():.4f}  mse {mse.item():.4f}  "
                   f"id_cos {1 - aux.item():.3f}")
 
     C.OUT.mkdir(exist_ok=True)
-    out = C.OUT / f"identity_s1_{name}.pt"
+    out = C.OUT / "identity_s2.pt"
     torch.save({"proj": proj.state_dict(), "ip": ip_layers.state_dict(),
                 "n_tokens": C.IDENTITY["n_tokens"], "layer": C.IDENTITY["tap_layer"],
-                "subject": name}, out)
-    print(f"saved -> {out}")
+                "subjects": list(subjects.keys())}, out)
+    print(f"saved -> {out}  ({len(subjects)} subjects)")
 
 
 if __name__ == "__main__":

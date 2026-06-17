@@ -26,11 +26,28 @@
     "n_tokens": 8,
     "image_size": 512,
     "prompt": "a portrait photo of a person",
-    "steps": 1200,
+    "prompts": [
+      "a portrait photo of a person",
+      "a close-up portrait of a person",
+      "a portrait photo of a person, outdoors",
+      "an oil painting portrait of a person",
+      "a black and white portrait photo of a person",
+      "a portrait photo of a person smiling",
+      "a candid photo of a person",
+      "a studio headshot of a person"
+    ],
+    "train_model": "stabilityai/stable-diffusion-xl-base-1.0",
+    "n_subjects": 12,
+    "min_images": 6,
+    "per_subject": 8,
+    "steps": 3000,
     "batch": 3,
     "lr": 1e-4,
     "id_lambda": 0.6,
     "aux_tmax": 600
+  },
+  "data": {
+    "lfw": "/media/dad/Train/Datasets/Labeled-Faces-in-the-Wild/lfw-deepfunneled/lfw-deepfunneled"
   },
   "runtime": {
     "device": "auto",

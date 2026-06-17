@@ -5,12 +5,14 @@ they are properties of whichever models you plug in, so they're auto-detected
 from the extracted features at train time. Swap a model = edit config.json.
 """
 import json
+import os
 import re
 from pathlib import Path
 import torch
 
 ROOT = Path(__file__).resolve().parent.parent
-CONFIG_PATH = ROOT / "config.json"
+# CONFIG_PATH overridable so a pod can point at config.runpod.json without edits.
+CONFIG_PATH = Path(os.environ.get("VLMS_CONFIG", ROOT / "config.json"))
 
 with open(CONFIG_PATH) as f:
     cfg = json.load(f)
@@ -22,13 +24,19 @@ CONNECTOR = cfg["connector"]
 TRAIN = cfg["train"]
 GENERATE = cfg["generate"]
 IDENTITY = cfg.get("identity", {})
+DATA = cfg.get("data", {})
 RUNTIME = cfg.get("runtime", {})
 
-# ---- convenience handles ------------------------------------------------
-VLM_PATH = VLM["path"]
+# ---- convenience handles (env vars override config.json for portability) -
+# A fresh pod sets VLMS_VLM_PATH / VLMS_LFW etc. instead of editing config.json.
+VLM_PATH = os.environ.get("VLMS_VLM_PATH", VLM["path"])
 VLM_LAYER = VLM["layer"]
 VLM_MAX_TOKENS = VLM.get("max_tokens", 64)
-SD_PATH = SD["path"]
+SD_PATH = os.environ.get("VLMS_SD_PATH", SD["path"])
+LFW_DIR = Path(os.environ.get(
+    "VLMS_LFW",
+    DATA.get("lfw", "/media/dad/Train/Datasets/Labeled-Faces-in-the-Wild/"
+                    "lfw-deepfunneled/lfw-deepfunneled")))
 
 _DTYPES = {"float16": torch.float16, "bfloat16": torch.bfloat16, "float32": torch.float32}
 DTYPE = _DTYPES[RUNTIME.get("dtype", "float16")]
