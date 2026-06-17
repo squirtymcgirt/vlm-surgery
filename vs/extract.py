@@ -9,7 +9,8 @@ from . import config as C, models, data
 def main():
     n_prompts = C.TRAIN["n_prompts"]
     batch = C.TRAIN["extract_batch"]
-    prompts = data.build_prompts(n_prompts)
+    surreal_frac = C.TRAIN.get("surreal_frac", 0.5)
+    prompts = data.build_prompts(n_prompts, surreal_frac=surreal_frac)
     print(f"{len(prompts)} prompts")
     print(f"  VLM: {C.VLM_PATH}  (layer {C.VLM_LAYER})")
     print(f"  SD : {C.SD_PATH}")
